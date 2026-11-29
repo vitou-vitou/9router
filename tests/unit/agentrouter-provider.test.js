@@ -32,7 +32,7 @@ describe("AgentRouter provider", () => {
     const headers = ex.buildHeaders({ apiKey: "sk-TEST" }, true, url, "deepseek-v4-flash");
     expect(url).toBe("https://agentrouter.org/v1/chat/completions");
     expect(headers["Authorization"]).toBe("Bearer sk-TEST");
-    expect(headers["User-Agent"]).toBe("claude-cli/2.1.251 (external, sdk-cli)");
+    expect(headers["User-Agent"]).toBe(CLAUDE_CLI_SPOOF_HEADERS["User-Agent"]);
   });
 
   it("keeps every registry id unique", () => {

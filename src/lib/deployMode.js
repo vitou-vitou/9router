@@ -1,4 +1,5 @@
 import fs from "fs";
+import path from "path";
 
 // Deploy Environment module.
 // A hosted deploy (PaaS / container / ephemeral VM) has no global npm install to
@@ -19,6 +20,19 @@ const DETECTORS = [
 
 export function isHosted() {
   return DETECTORS.some((d) => d.detect());
+}
+
+// A source checkout is this project tree: cli/package.json is the published
+// Router package, and the dashboard process was started from the tree root.
+// `npm i -g 9router` does not replace that process. The packaged CLI runs
+// with cwd set to its standalone app directory, which has no cli/package.json.
+export function isSourceCheckout() {
+  try {
+    const raw = fs.readFileSync(path.join(process.cwd(), "cli", "package.json"), "utf8");
+    return JSON.parse(raw).name === "9router";
+  } catch {
+    return false;
+  }
 }
 
 // Back-compat alias: callers migrate lazily; both names answer the same question.

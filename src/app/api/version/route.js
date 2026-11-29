@@ -1,5 +1,5 @@
 import https from "https";
-import { isContainerDeploy } from "@/lib/deployMode";
+import { isContainerDeploy, isSourceCheckout } from "@/lib/deployMode";
 import pkg from "../../../../package.json" with { type: "json" };
 
 const NPM_PACKAGE_NAME = "9router";
@@ -54,12 +54,23 @@ async function getLatestVersionCached() {
 }
 
 export async function GET() {
-  const latestVersion = await getLatestVersionCached();
   const currentVersion = pkg.version;
   const containerDeploy = isContainerDeploy();
-  const hasUpdate = !containerDeploy && latestVersion
+  const sourceCheckout = isSourceCheckout();
+  if (containerDeploy || sourceCheckout) {
+    return Response.json({
+      currentVersion,
+      latestVersion: null,
+      hasUpdate: false,
+      containerDeploy,
+      sourceCheckout,
+    });
+  }
+
+  const latestVersion = await getLatestVersionCached();
+  const hasUpdate = latestVersion
     ? compareVersions(latestVersion, currentVersion) > 0
     : false;
 
-  return Response.json({ currentVersion, latestVersion, hasUpdate, containerDeploy });
+  return Response.json({ currentVersion, latestVersion, hasUpdate, containerDeploy, sourceCheckout });
 }

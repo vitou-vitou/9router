@@ -6,7 +6,7 @@ const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 async function load() {
   vi.resetModules();
   const m = await import("@/lib/deployMode.js");
-  return { isHosted: m.isHosted, isContainerDeploy: m.isContainerDeploy };
+  return { isHosted: m.isHosted, isContainerDeploy: m.isContainerDeploy, isSourceCheckout: m.isSourceCheckout };
 }
 
 afterEach(() => {
@@ -15,6 +15,7 @@ afterEach(() => {
     else process.env[k] = saved[k];
   }
   vi.doUnmock("fs");
+  vi.restoreAllMocks();
 });
 
 describe("Deploy Environment (isHosted / isContainerDeploy)", () => {
@@ -60,5 +61,46 @@ describe("Deploy Environment (isHosted / isContainerDeploy)", () => {
     vi.doMock("fs", () => ({ default: { existsSync: () => false } }));
     const { isHosted } = await load();
     expect(isHosted()).toBe(false);
+  });
+
+  it("treats a tree whose cli package is 9router as a source checkout", async () => {
+    vi.spyOn(process, "cwd").mockReturnValue("D:/src/9router");
+    vi.doMock("fs", () => ({
+      default: {
+        existsSync: () => false,
+        readFileSync: (filePath) => {
+          expect(String(filePath).replaceAll("\\", "/")).toBe("D:/src/9router/cli/package.json");
+          return JSON.stringify({ name: "9router" });
+        },
+      },
+    }));
+    const { isSourceCheckout } = await load();
+    expect(isSourceCheckout()).toBe(true);
+  });
+
+  it("does not treat the packaged app directory as a source checkout", async () => {
+    vi.spyOn(process, "cwd").mockReturnValue("D:/npm/9router/app");
+    vi.doMock("fs", () => ({
+      default: {
+        existsSync: () => false,
+        readFileSync: () => {
+          throw new Error("ENOENT");
+        },
+      },
+    }));
+    const { isSourceCheckout } = await load();
+    expect(isSourceCheckout()).toBe(false);
+  });
+
+  it("ignores a cli folder that is not the 9router package", async () => {
+    vi.spyOn(process, "cwd").mockReturnValue("D:/other");
+    vi.doMock("fs", () => ({
+      default: {
+        existsSync: () => false,
+        readFileSync: () => JSON.stringify({ name: "other-cli" }),
+      },
+    }));
+    const { isSourceCheckout } = await load();
+    expect(isSourceCheckout()).toBe(false);
   });
 });

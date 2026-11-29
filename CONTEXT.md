@@ -47,3 +47,7 @@ _Avoid_: Protocol, schema, dialect (as the primary name)
 **Hosted**:
 A deploy where the Router runs on a PaaS, container, or ephemeral VM (Render, Fly, Cloud Run, Sevalla, Docker) rather than the Operator's local machine. Self-update via `npm i -g` is a no-op and shutdown kills the instance, so the update UI is suppressed; updating means redeploying the image. Detected by `isHosted()` in the Deploy Environment module.
 _Avoid_: Container deploy (Sevalla may be a VM, not a container), cloud (too vague)
+
+**Source checkout**:
+The Router started from this project tree. The dashboard stamp is not the published Router release, and `npm i -g 9router` does not replace the running process, so the update notice stays hidden.
+_Avoid_: Dev server (a production start of the same tree is the same case)
