@@ -33,6 +33,7 @@ import { stripUnsupportedModalities } from "../translator/concerns/modality.js";
 import { prefetchRemoteImages } from "../translator/concerns/prefetch.js";
 import { defaultClaudeToolType, shouldDefaultClaudeToolType } from "../translator/concerns/toolCall.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
+import { clearJetbrainsLicenseCache } from "../services/jetbrainsLicense.js";
 
 /**
  * Core chat handler - shared between SSE and Worker
@@ -442,6 +443,27 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
   // Handle 401/403 - try token refresh (skip for noAuth providers)
   if (!executor.noAuth && (providerResponse.status === HTTP_STATUS.UNAUTHORIZED || providerResponse.status === HTTP_STATUS.FORBIDDEN)) {
+    // #region agent log
+    if (provider === "jetbrains-ai") fetch("http://127.0.0.1:7795/ingest/3de40bd3-fc46-4dc7-9325-f418967becc3", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8a5e51" },
+      body: JSON.stringify({
+        sessionId: "8a5e51",
+        runId: "jb-401-pre-fix",
+        hypothesisId: "H5",
+        location: "chatCore.js:auth-fail",
+        message: "upstream auth failure before refresh",
+        data: {
+          status: providerResponse.status,
+          hasGrazieJwt: Boolean(credentials?.grazieJwt),
+          hasIdToken: Boolean(credentials?.idToken),
+          hasAccessToken: Boolean(credentials?.accessToken),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    if (provider === "jetbrains-ai") clearJetbrainsLicenseCache(credentials);
     try {
       // Mutate credentials after each successful refresh: rotating refresh_token
       // providers (xAI/grok-cli) issue a new RT on every refresh; without this,
@@ -462,6 +484,25 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
           try { await onCredentialsRefreshed(newCredentials); } catch (e) { log?.warn?.("TOKEN", `onCredentialsRefreshed failed: ${e.message}`); }
         }
         try {
+          // #region agent log
+          if (provider === "jetbrains-ai") fetch("http://127.0.0.1:7795/ingest/3de40bd3-fc46-4dc7-9325-f418967becc3", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8a5e51" },
+            body: JSON.stringify({
+              sessionId: "8a5e51",
+              runId: "jb-401-pre-fix",
+              hypothesisId: "H4",
+              location: "chatCore.js:before-retry",
+              message: "retry after refresh",
+              data: {
+                hasGrazieJwt: Boolean(credentials?.grazieJwt),
+                hasIdToken: Boolean(credentials?.idToken),
+                hasAccessToken: Boolean(credentials?.accessToken),
+              },
+              timestamp: Date.now(),
+            }),
+          }).catch(() => {});
+          // #endregion
           const retryResult = await executor.execute({
             model,
             body: translatedBody,

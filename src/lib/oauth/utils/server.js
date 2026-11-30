@@ -434,6 +434,164 @@ export function stopXaiProxy() {
   }
 }
 
+// Junie CLI callback. Hub trusts http://localhost:<port> with no path,
+// for the first free port in 62345-62364.
+let jetbrainsProxyServer = null;
+let jetbrainsProxyTimeout = null;
+let jetbrainsProxyPort = null;
+const JETBRAINS_PROXY_TIMEOUT_MS = 300000;
+const JETBRAINS_PROXY_PORT_START = 62345;
+const JETBRAINS_PROXY_PORT_END = 62364;
+const jetbrainsPendingExchanges = new Map();
+
+function jetbrainsCallbackUrl(port) {
+  return `http://localhost:${port}`;
+}
+
+export function registerJetbrainsSession({ state, codeVerifier, redirectUri }) {
+  if (!state || !codeVerifier || !redirectUri) return false;
+  jetbrainsPendingExchanges.set(state, {
+    codeVerifier,
+    redirectUri,
+    status: "pending",
+    createdAt: Date.now(),
+  });
+  return true;
+}
+
+export function getJetbrainsSessionStatus(state) {
+  return jetbrainsPendingExchanges.get(state) || null;
+}
+
+export function clearJetbrainsSession(state) {
+  jetbrainsPendingExchanges.delete(state);
+}
+
+function listenJetbrainsPort(server, port) {
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      server.removeListener("listening", onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      server.removeListener("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, "127.0.0.1");
+  });
+}
+
+export function startJetbrainsProxy(appPort) {
+  return new Promise((resolve) => {
+    if (jetbrainsProxyServer && jetbrainsProxyPort) {
+      resolve({
+        success: true,
+        port: jetbrainsProxyPort,
+        callbackUrl: jetbrainsCallbackUrl(jetbrainsProxyPort),
+      });
+      return;
+    }
+
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      if (url.pathname !== "/" && url.pathname !== "/callback" && url.pathname !== "/auth/callback") {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      if (!isLoopbackOrigin(req.headers.origin)) {
+        res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(renderCodexResultPage(false, "Cross-origin callback rejected"));
+        return;
+      }
+
+      const code = url.searchParams.get("code");
+      const state = url.searchParams.get("state");
+      const errorParam = url.searchParams.get("error");
+      const session = state ? jetbrainsPendingExchanges.get(state) : null;
+
+      if (session) {
+        try {
+          if (errorParam) {
+            throw new Error(url.searchParams.get("error_description") || errorParam);
+          }
+          if (!code) throw new Error("No authorization code received");
+
+          const { exchangeTokens } = await import("../providers.js");
+          const { createProviderConnection } = await import("@/models");
+          const tokenData = await exchangeTokens(
+            "jetbrains-ai",
+            code,
+            session.redirectUri,
+            session.codeVerifier,
+            state
+          );
+          const connection = await createProviderConnection({
+            provider: "jetbrains-ai",
+            authType: "oauth",
+            ...tokenData,
+            expiresAt: tokenData.expiresIn
+              ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString()
+              : null,
+            testStatus: "active",
+          });
+          session.status = "done";
+          session.connectionId = connection.id;
+          session.email = connection.email;
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderCodexResultPage(true, "You can close this window."));
+        } catch (err) {
+          session.status = "error";
+          session.error = err.message;
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(renderCodexResultPage(false, err.message));
+        } finally {
+          stopJetbrainsProxy();
+        }
+        return;
+      }
+
+      const redirectUrl = `http://localhost:${appPort}/callback${url.search}`;
+      res.writeHead(302, { Location: redirectUrl });
+      res.end();
+      stopJetbrainsProxy();
+    });
+
+    (async () => {
+      for (let port = JETBRAINS_PROXY_PORT_START; port <= JETBRAINS_PROXY_PORT_END; port += 1) {
+        try {
+          await listenJetbrainsPort(server, port);
+          jetbrainsProxyServer = server;
+          jetbrainsProxyPort = port;
+          jetbrainsProxyTimeout = setTimeout(() => stopJetbrainsProxy(), JETBRAINS_PROXY_TIMEOUT_MS);
+          resolve({ success: true, port, callbackUrl: jetbrainsCallbackUrl(port) });
+          return;
+        } catch (err) {
+          if (err.code !== "EADDRINUSE") {
+            resolve({ success: false, reason: err.message });
+            return;
+          }
+        }
+      }
+      resolve({ success: false, reason: "port_busy" });
+    })();
+  });
+}
+
+export function stopJetbrainsProxy() {
+  if (jetbrainsProxyTimeout) {
+    clearTimeout(jetbrainsProxyTimeout);
+    jetbrainsProxyTimeout = null;
+  }
+  if (jetbrainsProxyServer) {
+    jetbrainsProxyServer.close();
+    jetbrainsProxyServer = null;
+  }
+  jetbrainsProxyPort = null;
+}
+
 // ───────────────────────────────────────────────────────────────────────────
 // Trae dynamic-port proxy. Singleton session (one connect at a time per provider).
 // Callback path = /callback with params refreshToken + loginHost.

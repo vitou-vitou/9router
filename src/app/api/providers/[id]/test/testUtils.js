@@ -27,6 +27,7 @@ import {
   CLINE_CONFIG,
   KILOCODE_CONFIG,
   KIMCHI_CONFIG,
+  JETBRAINS_AI_CONFIG,
 } from "@/lib/oauth/constants/oauth";
 import { buildClineHeaders } from "@/shared/utils/clineAuth";
 import { hasWebIdentityProbe, fetchWebIdentity } from "open-sse/services/webIdentity.js";
@@ -332,6 +333,26 @@ async function refreshOAuthToken(connection) {
       return { accessToken: data.accessToken, expiresIn: data.expiresIn || 3600, refreshToken: data.refreshToken || refreshToken };
     }
 
+    if (provider === "jetbrains-ai") {
+      const response = await fetch(JETBRAINS_AI_CONFIG.tokenUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: JETBRAINS_AI_CONFIG.clientId,
+        }),
+      });
+      if (!response.ok) return null;
+      const data = await response.json();
+      return {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || refreshToken,
+        idToken: data.id_token,
+        expiresIn: data.expires_in,
+      };
+    }
+
     if (provider === "cline") {
       const response = await fetch(CLINE_CONFIG.refreshUrl, {
         method: "POST",
@@ -366,7 +387,67 @@ function isTokenExpired(connection) {
   return shouldRefreshCredentials(connection.provider, connection);
 }
 
+function jetbrainsToken(value) {
+  return String(value || "").replace(/^Bearer\s+/i, "").trim();
+}
+
+async function probeJetBrainsLogin(accessToken, effectiveProxy) {
+  const token = jetbrainsToken(accessToken);
+  if (!token) return { ok: false, status: 401, text: "" };
+  const res = await fetchWithConnectionProxy("https://ingrazzio-cloud-prod.labs.jb.gg/auth/test", {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+      "Grazie-Agent": "{\"name\":\"junie:cli\",\"version\":\"3013.7\"}",
+    },
+  }, effectiveProxy);
+  const text = res.ok ? "" : await res.text().catch(() => "");
+  return { ok: res.ok, status: res.status, text };
+}
+
+function jetbrainsProbeError(probe) {
+  if (probe.text.includes("NO_LICENSE")) return "No JetBrains AI subscription on this login";
+  if (probe.status === 401) return "Token invalid or revoked";
+  return `JetBrains AI API error (${probe.status})`;
+}
+
+async function testJetBrainsAiConnection(connection, effectiveProxy) {
+  let accessToken = connection.accessToken || connection.apiKey;
+  let refreshed = false;
+  let newTokens = null;
+  if (!jetbrainsToken(accessToken) && !connection.refreshToken) {
+    return { valid: false, error: "No access token", refreshed: false };
+  }
+
+  if (connection.refreshToken && (isTokenExpired(connection) || !jetbrainsToken(accessToken))) {
+    const tokens = await refreshOAuthToken(connection);
+    if (tokens?.accessToken) {
+      accessToken = tokens.accessToken;
+      refreshed = true;
+      newTokens = tokens;
+    }
+  }
+
+  let probe = await probeJetBrainsLogin(accessToken, effectiveProxy);
+  if (probe.status === 401 && connection.refreshToken && !refreshed) {
+    const tokens = await refreshOAuthToken(connection);
+    if (tokens?.accessToken) {
+      accessToken = tokens.accessToken;
+      refreshed = true;
+      newTokens = tokens;
+      probe = await probeJetBrainsLogin(accessToken, effectiveProxy);
+    }
+  }
+
+  if (probe.ok) return { valid: true, error: null, refreshed, newTokens };
+  return { valid: false, error: jetbrainsProbeError(probe), refreshed, newTokens };
+}
+
 async function testOAuthConnection(connection, effectiveProxy = null) {
+  if (connection.provider === "jetbrains-ai") {
+    return testJetBrainsAiConnection(connection, effectiveProxy);
+  }
   const config = OAUTH_TEST_CONFIG[connection.provider];
   if (!config) return { valid: false, error: "Provider test not supported", refreshed: false };
   if (!connection.accessToken) return { valid: false, error: "No access token", refreshed: false };

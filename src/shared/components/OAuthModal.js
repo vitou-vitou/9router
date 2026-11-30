@@ -370,6 +370,22 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         redirectUri = `http://localhost:${appPort}/callback`;
       }
 
+      // Junie Hub trusts http://localhost:<port> with no path. Bind first so the
+      // authorize redirect matches the port that is actually free.
+      if (provider === "jetbrains-ai") {
+        const startRes = await fetch(`/api/oauth/jetbrains-ai/start-proxy?app_port=${encodeURIComponent(appPort)}`);
+        const startData = await startRes.json();
+        if (!startRes.ok || !startData.success || !startData.callbackUrl) {
+          throw new Error(startData.reason === "port_busy"
+            ? "Ports 62345-62364 are all in use. Close Junie and try again."
+            : (startData.error || startData.reason || "Failed to start the JetBrains callback"));
+        }
+        flowRef.current.proxyStarted = true;
+        flowRef.current.proxyProvider = "jetbrains-ai";
+        flowRef.current.stopSent = false;
+        redirectUri = startData.callbackUrl;
+      }
+
       // Build authorize URL first to get codeVerifier/state for codex server-side mode
       const authorizeUrl = new URL(`/api/oauth/${provider}/authorize`, window.location.origin);
       authorizeUrl.searchParams.set("redirect_uri", redirectUri);
@@ -400,6 +416,28 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
 
       // xAI: same fixed-port server-side proxy pattern as codex (port 56121)
+      let jetbrainsProxyActive = false;
+      let jetbrainsServerSide = false;
+      if (provider === "jetbrains-ai") {
+        try {
+          const proxyUrl = new URL(`/api/oauth/jetbrains-ai/start-proxy`, window.location.origin);
+          proxyUrl.searchParams.set("app_port", appPort);
+          proxyUrl.searchParams.set("state", data.state);
+          proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
+          proxyUrl.searchParams.set("redirect_uri", redirectUri);
+          const proxyRes = await fetch(proxyUrl.toString());
+          const proxyData = await proxyRes.json();
+          jetbrainsProxyActive = proxyData.success;
+          jetbrainsServerSide = !!proxyData.serverSide;
+          if (!jetbrainsProxyActive && proxyData.reason === "port_busy") {
+            throw new Error("Ports 62345-62364 are all in use. Close Junie and try again.");
+          }
+        } catch (e) {
+          if (e?.message) throw e;
+          jetbrainsProxyActive = false;
+        }
+      }
+
       let xaiProxyActive = false;
       let xaiServerSide = false;
       if (provider === "xai") {
@@ -422,11 +460,11 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         }
       }
 
-      setAuthData({ ...data, redirectUri, codexServerSide, xaiServerSide });
+      setAuthData({ ...data, redirectUri, codexServerSide, xaiServerSide, jetbrainsServerSide });
 
       // Take ownership of server-side proxies so close stops them exactly once
       // (replaces the per-provider stop branches; same behavior, one ledger).
-      if ((provider === "codex" && codexProxyActive) || (provider === "xai" && xaiProxyActive)) {
+      if ((provider === "codex" && codexProxyActive) || (provider === "xai" && xaiProxyActive) || (provider === "jetbrains-ai" && jetbrainsProxyActive)) {
         flowRef.current.proxyStarted = true;
         flowRef.current.proxyProvider = provider;
         flowRef.current.stopSent = false;
@@ -456,7 +494,13 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         if (!popupRef.current) {
           setStep("input");
         }
-      } else if (!isLocalhost || provider === "codex" || provider === "xai") {
+      } else if (provider === "jetbrains-ai" && jetbrainsProxyActive) {
+        setStep("waiting");
+        popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
+        if (!popupRef.current) {
+          setStep("input");
+        }
+      } else if (!isLocalhost || provider === "codex" || provider === "xai" || provider === "jetbrains-ai") {
         // Non-localhost or proxy failed: manual input mode
         setStep("input");
         window.open(data.authUrl, "_blank");
@@ -529,9 +573,11 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       ? "codex"
       : authData?.xaiServerSide
         ? "xai"
-        : authData?.proxyProvider
-          ? authData.proxyProvider
-          : null;
+        : authData?.jetbrainsServerSide
+          ? "jetbrains-ai"
+          : authData?.proxyProvider
+            ? authData.proxyProvider
+            : null;
     if (!pollProvider || !authData?.state) return;
     if (callbackProcessedRef.current) return;
     let cancelled = false;

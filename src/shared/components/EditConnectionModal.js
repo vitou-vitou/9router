@@ -27,6 +27,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
   const [region, setRegion] = useState("");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState(null);
+  const [testError, setTestError] = useState("");
   const [validating, setValidating] = useState(false);
   const [validationResult, setValidationResult] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -67,6 +68,7 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
         setRegion(savedRegion);
       }
       setTestResult(null);
+      setTestError("");
       setValidationResult(null);
     }
   }, [connection, isOpen]);
@@ -99,12 +101,15 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
     if (!connection?.provider) return;
     setTesting(true);
     setTestResult(null);
+    setTestError("");
     try {
       const res = await fetch(`/api/providers/${connection.id}/test`, { method: "POST" });
       const data = await res.json();
       setTestResult(data.valid ? "success" : "failed");
+      if (!data.valid) setTestError(data.error || "Connection test failed");
     } catch {
       setTestResult("failed");
+      setTestError("Connection test failed");
     } finally {
       setTesting(false);
     }
@@ -356,6 +361,9 @@ export default function EditConnectionModal({ isOpen, connection, proxyPools, on
               <Badge variant={testResult === "success" ? "success" : "error"}>
                 {testResult === "success" ? "Valid" : "Failed"}
               </Badge>
+            )}
+            {testResult === "failed" && testError && (
+              <span className="text-sm text-red-400">{testError}</span>
             )}
           </div>
         )}

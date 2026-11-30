@@ -212,6 +212,11 @@ export const WINDSURF_CONFIG = {
 // refresh grant).
 export const GLM_OAUTH_CONFIG = { ...PROVIDER_OAUTH["glm"] };
 
+// JetBrains AI — Junie CLI authorization-code + PKCE.
+// The browser returns to http://localhost:<port> with no path. Hub trusts
+// that form on ports 62345-62364. /auth/callback is not on the allowlist.
+export const JETBRAINS_AI_CONFIG = { ...PROVIDER_OAUTH["jetbrains-ai"] };
+
 // Zed hosted LLM aggregator — RSA keypair native-app auth (NOT OAuth).
 // Client generates ephemeral RSA-2048 keypair; user signs in at zed.dev/native_app_signin;
 // Zed redirects to local callback with access_token RSA-encrypted against our public key.

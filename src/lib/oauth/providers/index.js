@@ -32,6 +32,7 @@ import glm from "./glm.js";
 import minimaxCode from "./minimax-code.js";
 import minimaxCodeGlobal from "./minimax-code-global.js";
 import nous from "./nous.js";
+import jetbrainsAi from "./jetbrains-ai.js";
 
 // Provider configurations
 const PROVIDERS = {
@@ -63,6 +64,7 @@ const PROVIDERS = {
   "minimax-code": minimaxCode,
   "minimax-code-global": minimaxCodeGlobal,
   nous,
+  "jetbrains-ai": jetbrainsAi,
 };
 
 export { PROVIDERS };

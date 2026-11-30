@@ -37,7 +37,7 @@ export const NO_AUTH_PROVIDER_IDS = Object.keys(AI_PROVIDERS)
 // Static registry stays as fallback when live fetch fails or is empty.
 // zed added in #4244: its backend customResolver already returns live models
 // but the frontend omitted it, hiding Zed entirely from the Combo picker.
-export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed"];
+export const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "zed", "jetbrains-ai"];
 
 export const ALL_PROVIDERS = { ...OAUTH_PROVIDERS, ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...APIKEY_PROVIDERS };
 
@@ -54,7 +54,7 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
  * @param {Array}  [input.providerNodes]  Compatible-provider nodes
  * @param {Array}  [input.customModels]   Rows from /api/models/custom
  * @param {object} [input.disabledModels] alias -> [modelId]
- * @param {object} [input.liveModels]     { cursor: [], cline: [], clinepass: [], zed: [] }
+ * @param {object} [input.liveModels]     { cursor: [], cline: [], clinepass: [], zed: [], "jetbrains-ai": [] }
  * @returns {Object<string, {name: string, alias: string, color: string, models: Array}>}
  */
 export function buildModelGroups({
@@ -83,6 +83,7 @@ export function buildModelGroups({
   const clineModels = asArray(live.cline);
   const clinepassModels = asArray(live.clinepass);
   const zedModels = asArray(live.zed);
+  const jetbrainsAiModels = asArray(live["jetbrains-ai"]);
 
   const groups = {};
 
@@ -265,7 +266,7 @@ export function buildModelGroups({
         hasModels: mergedModels.length > 0,
       };
     } else {
-      const liveModels = providerId === "cursor" ? cursorModels : providerId === "cline" ? clineModels : providerId === "clinepass" ? clinepassModels : providerId === "zed" ? zedModels : [];
+      const liveModels = providerId === "cursor" ? cursorModels : providerId === "cline" ? clineModels : providerId === "clinepass" ? clinepassModels : providerId === "zed" ? zedModels : providerId === "jetbrains-ai" ? jetbrainsAiModels : [];
       const hardcodedModels = liveModels.length > 0
         ? liveModels
         : getModelsByProviderId(providerId);

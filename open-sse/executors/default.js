@@ -9,6 +9,7 @@ import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
+import { resolveJetbrainsLicenseJwt } from "../services/jetbrainsLicense.js";
 
 // Auth header descriptors — derived from registry transport.auth, fallback to hardcoded defaults.
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
@@ -26,6 +27,32 @@ function setAuth(headers, spec, token) {
 
 // Resolve auth onto headers from a descriptor.
 function applyAuth(headers, desc, credentials) {
+  if (desc.licenseJwt) {
+    // IDE chat uses the minted Grazie license JWT. The Junie OAuth token is only
+    // the input to that exchange; sending it here is what api.jetbrains.ai answers with 401.
+    const raw = credentials.grazieJwt || credentials.idToken || credentials.accessToken || credentials.apiKey || "";
+    // #region agent log
+    fetch("http://127.0.0.1:7795/ingest/3de40bd3-fc46-4dc7-9325-f418967becc3", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8a5e51" },
+      body: JSON.stringify({
+        sessionId: "8a5e51",
+        runId: "jb-401-pre-fix",
+        hypothesisId: "H4",
+        location: "default.js:applyAuth",
+        message: "license header source selected",
+        data: {
+          source: credentials.grazieJwt ? "grazieJwt" : (credentials.idToken ? "idToken" : (credentials.accessToken ? "accessToken" : "apiKey/none")),
+          tokenLength: String(raw || "").length,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    headers["Grazie-Authenticate-JWT"] = String(raw).replace(/^Bearer\s+/i, "");
+    delete headers.Authorization;
+    return;
+  }
   if (desc.combined) {
     // combined providers always set the header (legacy behavior, incl. noAuth → "Bearer undefined")
     setAuth(headers, desc, credentials.apiKey || credentials.accessToken);
@@ -100,6 +127,43 @@ const REFRESH_GRANTS = Object.fromEntries(
 export class DefaultExecutor extends BaseExecutor {
   constructor(provider) {
     super(provider, PROVIDERS[provider] || PROVIDERS.openai);
+  }
+
+  async execute(args) {
+    if (this.provider === "jetbrains-ai" && args?.credentials) {
+      const hadBefore = Boolean(args.credentials.grazieJwt);
+      const token = await resolveJetbrainsLicenseJwt(
+        args.credentials,
+        (url, init) => proxyAwareFetch(url, init, args.proxyOptions)
+      );
+      if (token) args.credentials.grazieJwt = token;
+      // #region agent log
+      fetch("http://127.0.0.1:7795/ingest/3de40bd3-fc46-4dc7-9325-f418967becc3", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8a5e51" },
+        body: JSON.stringify({
+          sessionId: "8a5e51",
+          runId: "jb-401-pre-fix",
+          hypothesisId: "H4",
+          location: "default.js:execute",
+          message: "jetbrains execute preflight token state",
+          data: {
+            hadGrazieJwtBefore: hadBefore,
+            hasResolvedToken: Boolean(token),
+            hasGrazieJwtAfter: Boolean(args.credentials.grazieJwt),
+            providerDataKeys: Object.keys(args.credentials.providerSpecificData || {}).slice(0, 12),
+            hasProviderLicenseId: Boolean(
+              args.credentials?.providerSpecificData?.licenseId
+              || args.credentials?.providerSpecificData?.jbLicenseId
+              || args.credentials?.providerSpecificData?.forcedLicenseId
+            ),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+    }
+    return super.execute(args);
   }
 
   transformRequest(model, body, stream, credentials) {
@@ -341,7 +405,12 @@ export class DefaultExecutor extends BaseExecutor {
     }, proxyOptions);
     if (!response.ok) return null;
     const tokens = await response.json();
-    return { accessToken: tokens.access_token, refreshToken: tokens.refresh_token || params.refresh_token, expiresIn: tokens.expires_in };
+    return {
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token || params.refresh_token,
+      idToken: tokens.id_token,
+      expiresIn: tokens.expires_in,
+    };
   }
 
   async refreshIflow(refreshToken, proxyOptions = null) {
